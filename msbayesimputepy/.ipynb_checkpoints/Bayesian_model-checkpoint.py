@@ -1,3 +1,7 @@
+"""
+This module defines the class that contains the main prior distributions for factorizarion and dropout parameters.
+"""
+
 from pyro.nn import PyroModule
 import pyro.distributions as dist
 import pyro
@@ -5,7 +9,7 @@ import pyro
 import sys
 import torch
 
-from .sigmoid_distribution import DropoutNormalCDF
+from msbayesimputepy.sigmoid_distribution import DropoutNormalCDF
 
 class Model(PyroModule):
     def __init__(self, D: int = None, N: int = None, K: int = None):
@@ -60,7 +64,7 @@ class Model(PyroModule):
         return [rho, zeta]
 
     def update_dropout_Bayes(self, X, tau, option = None):
-        """Method to update dropout model using Bayesian model"""
+        """Method to update dropout model using a specific Bayesian model"""
 
         t_tau = 0 if self.tau is None else 1 / tau ** 0.5
         Y = torch.zeros(self.D, self.N)
@@ -105,7 +109,7 @@ class Model(PyroModule):
         loc = torch.einsum("...ikj,...ikj->...ij", self.w_priors, self.z_priors).view(self.D, self.N) + \
               self.inter.reshape(self.D, 1) + self.inter_dif.reshape(1, self.N)
                 
-        # observed values #
+        # train factorization parameters (using observed values)
         with pyro.plate("sample_obs", len(self.obs_id)):
             pyro.sample("obs", dist.Normal(loc.reshape(-1)[self.obs_id], t_tau.reshape(self.D, 1).repeat(1, self.N).reshape(-1)[self.obs_id]), 
                         obs = X.reshape(-1)[self.obs_id])
@@ -114,8 +118,7 @@ class Model(PyroModule):
         Y[Y == Y] = 1
         Y = torch.nan_to_num(Y, nan = 0)
         
-        # missing values #
-        ## fixed
+        # fix the dropout paramters (using missing values)
         if option == "fixed": 
             zeta = zeta.reshape(self.D, 1).repeat(1, self.N) if not isinstance(zeta, float) else torch.ones(self.D, self.N) * zeta
             rho = rho.reshape(self.D, 1).repeat(1, self.N) if not isinstance(rho, float) else torch.ones(self.D, self.N) * rho
@@ -131,7 +134,7 @@ class Model(PyroModule):
                 pyro.sample("miss", DropoutNormalCDF(rho.reshape(-1)[self.tune_miss_id], zeta.reshape(-1)[self.tune_miss_id]), 
                             obs = loc.reshape(-1)[self.tune_miss_id])
 
-        ## feature-wise
+        # train feature-wise dropout paramters (using missing & observed values)
         elif option == "featureWise":
             rho, zeta = self.define_dropout_prior(option)
             zeta = zeta.reshape(self.D, 1).repeat(1, self.N).type(torch.float64) 
@@ -141,6 +144,6 @@ class Model(PyroModule):
             with pyro.plate("sample_all", self.N * self.D):
                 pyro.sample("data", dist.Bernoulli(prob.reshape(-1)), obs = Y.reshape(-1))
         
-        ## the option exists but doesn't fit any values above        
+        # A wrong option doesn't fit any conditions above        
         elif option is not None and option != "None" and option != "none":
             sys.exit("Incorrect option, please check the argument.")

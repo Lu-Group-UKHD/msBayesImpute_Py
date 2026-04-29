@@ -1,3 +1,8 @@
+"""
+This script defines the class that implements the full variational Bayesian framework,
+along with the attributes and methods required to train the model, including initial training and final training.
+"""
+
 from scipy.stats import trim_mean
 from scipy.optimize import minimize
 from sklearn.decomposition import PCA
@@ -10,12 +15,12 @@ import numpy as np
 import pandas as pd
 from time import time
 
-from .sigmoid_distribution import DropoutNormalCDF
-from .Bayesian_model import Model
+from msbayesimputepy.sigmoid_distribution import DropoutNormalCDF
+from msbayesimputepy.Bayesian_model import Model
 
 class msBayesImpute():
-    def __init__(self, n_components = None, convergence_mode = "fast", drop_factor_threshold = 0.01):
-        """a Bayesian network for imputation
+    def __init__(self, n_components = None, convergence_mode = "fast", drop_factor_threshold = 0.01, seed = None):
+        """a full Bayesian framework for imputation, with parameters defined by users
 
         Parameters
         ----------
@@ -24,7 +29,9 @@ class msBayesImpute():
         convergence_mode: dict
             two convergence options: fast by default, and slow
         drop_factor_threshold: float
-            a threshold to filter out significant latent factors;By default, the values is 0.01
+            a threshold to filter out significant latent factors; By default, the value is 0.01
+        seed: int
+            user can fix the imputed data through setting the seed; By default, the value is None
         """
 
         self.option = "alternating_featureWise"
@@ -32,9 +39,10 @@ class msBayesImpute():
         self.convergence_threshold = {"fast": 1e-2, "slow": 5e-3}
         self.n_components = n_components
         self.drop_factor_threshold = drop_factor_threshold
-    
+        self.seed = seed
+        
     def impute_mindet(self, X):
-        """Method to impute by MinDet method"""
+        """Method to impute by MinDet method before training"""
         
         X_impute = X.clone().detach()
         lowQuantile_samples = torch.nanquantile(X, axis = 0, q = 0.01)
@@ -45,7 +53,7 @@ class msBayesImpute():
         return X_impute
         
     def initialize_dropout(self, X, X_impute):
-        """Method to calculate the dropout parameters using original missing data and MinDet-based imputed data"""
+        """Method to calculate the global dropout parameters using original missing data and MinDet-imputed data"""
         
         if X.isnan().reshape(-1).sum() > 0:
             meanVal = X_impute.nanmean(axis = 1)
@@ -63,8 +71,9 @@ class msBayesImpute():
         else:
             return [None, None]
         
-    def initialize_pca(self, X_impute, n_components = 2):
-        """Method to principle component analysis"""
+    def initialize_pca(self, X_impute):
+        """Method of principal component analysis to calculate a noise matrix for estimating a global residule,
+        in case of small sample size or high missingness level"""
         
         n_components = np.min(X_impute.shape)
         pca = PCA(n_components = n_components)
@@ -72,19 +81,24 @@ class msBayesImpute():
         X_impute_centered_t =  X_impute.T - inter.T
         pca.fit(X_impute_centered_t)
         weight, score = pca.components_, pca.transform(X_impute_centered_t)
-        factors, var = self.assess_factors(X_impute, 
+        factors, var = self.assess_factors(X_impute_centered_t.T, 
                                            torch.tensor(weight.T, dtype = torch.float64), 
                                            torch.tensor(score, dtype = torch.float64),
-                                           threshold = 0.05)
+                                           drop_factor_threshold = 0.05)
         rec = np.matmul(score[:, factors], weight[factors, :])
         noise = (X_impute_centered_t - rec).T
         return [noise, weight, score]
 
     def detect_factors(self, X, rho, zeta, tau, threshold, start_t, verbose, drop_factor_threshold):
-        """Method to detect true numbers when decreasing factor numbers using simple submodel"""
+        """Method to determine significant factors, and initially train factorization and dropout parameters during the initial training"""
          
         D, N = X.shape[0], X.shape[1]
-        old_Nr = np.min([D, N]) + 1 if np.min([D, N]) <= 20 else int(np.min([D, N])/2) + 1
+        if np.min([D, N]) <= 20:
+            old_Nr = np.min([D, N]) + 1
+        elif np.min([D, N])/2 >= 100:
+            old_Nr = 100 + 1
+        else:
+            old_Nr = int(np.min([D, N])/2) + 1
         new_Nr = old_Nr - 1
         option = self.option
         init_dict = None
@@ -102,7 +116,9 @@ class msBayesImpute():
                 break
 
             samples = self.get_params(X, 100)
-            factors, var = self.assess_factors(X, samples["w"], samples["z"], drop_factor_threshold)
+            w, z = samples["w"], samples["z"]
+            X_center = X - samples["inter"].reshape(D, 1)
+            factors, var = self.assess_factors(X_center, w, z, drop_factor_threshold)
             factors = factors if len(factors) > 0 else sorted(range(len(var)), key = var.__getitem__)[::-1][:1]
             old_Nr = new_Nr
             new_Nr = len(factors)
@@ -116,15 +132,13 @@ class msBayesImpute():
         self.option = option
         return losses
 
-    def assess_factors(self, X, w, z, threshold):
-        """Method to assess and determing factor numbers"""
-        
+    def assess_factors(self, X_center, w, z, drop_factor_threshold):
+        """Method to assess explained variance and determine significant factor numbers"""
+
         D, N, K = w.shape[0], z.shape[0], w.shape[1]
         w = w.reshape(D, K, 1)
         z = z.T.reshape(1, K, N)
-        inter = X.nanmean(axis = 1)
         
-        X_center = X - inter.reshape(D, 1)
         tot_var = torch.nansum(X_center ** 2)
         factors = []
         var = []
@@ -132,12 +146,15 @@ class msBayesImpute():
             res_var = torch.nansum((X_center - torch.matmul(w[:, n, :], z[:, n, :])) ** 2)
             var += [1 - res_var/tot_var]
             
-            if 1 - res_var/tot_var >= threshold: 
+            if 1 - res_var/tot_var >= drop_factor_threshold: 
                 factors += [n] # modification
         
         return [factors, var]
     
     def define_model(self, D = None, N = None, K = None, init_dict = None):
+        """Method to create a probabilistic Bayesian object with priors, guide, optimizer, loss function (ELBO) 
+        using stochastic variational inference (SVI)"""
+        
         if D and N and K:
             self.model = Model(D = D, N = N, K = K)
             
@@ -151,8 +168,10 @@ class msBayesImpute():
         self.svi = pyro.infer.SVI(model = self.model, guide = self.guide, optim = optimizer, loss = elbo)
         
     def train(self, input, verbose = True, log = False):
-        """Run steps, including initialisation of dropout, pca, factors numbers(simple model) 
-        and if the option is advanced submodel, implement alternating models"""
+        """Method to start training, including initialisation, initial training, final training"""
+        
+        if self.seed is not None:
+            pyro.set_rng_seed(self.seed)
         
         if isinstance(input, pd.DataFrame):
             X = torch.tensor(input.to_numpy(), dtype = torch.float64)
@@ -163,7 +182,7 @@ class msBayesImpute():
             print("The input data contains completely missing features. The msBayesImpute requires as least one observation per feature!")
             return
         if not X.isnan().reshape(-1).any():
-            print("The input data is complete without missingness.")
+            print("The input data is complete without any missingness.")
             return
             
         pyro.clear_param_store()
@@ -173,16 +192,17 @@ class msBayesImpute():
         if verbose:
             print("\033[1mModel option: %s, convergence mode: %s, shinrakge: HorseShoe\033[0m"%(option, self.convergence_mode))
         
-        # initialization precedure #
+        # 1. initialization precedure #
+        ## inital imputation of missing points by MinDet
         X_impute = self.impute_mindet(X)
         
-        ## 1. dropout
+        ## Calculate global dropout parameters
         rho, zeta = self.initialize_dropout(X, X_impute)
         if verbose:
             print("\n1. Initialize dropout curve: ", "rho - %.2f, zeta - %.2f"%(rho, zeta))
-                
+
         try:
-            ## 2. factor numbers
+            # 2. Initial training to initially optimize factorization and dropout parameters 
             start_t = time()
             self.start_e = 1
             if self.n_components is None:
@@ -196,13 +216,15 @@ class msBayesImpute():
                 self.option = option.split("_", 1)[1] if option is not None and "_" in option else option
                 losses = self.core(X, rho, zeta, None, threshold, self.option, start_t = start_t, verbose = verbose)
     
-            ## 3. core of training
+            # 3. final training
             if option is not None and "_" in option:
                 self.start_e = 1
                 if verbose:
                     print("3. Start final model training.")
                 losses = self.core(X, rho, zeta, None, threshold, option, 30_000, start_t, losses, verbose)
-    
+                
+        # in case of small sample size or high missingness level, 
+        # pca is performed for estimating a global residule to replace uninformative prior
         except ValueError as e:
             pyro.clear_param_store()
             if verbose:
@@ -217,8 +239,7 @@ class msBayesImpute():
                 print("2. Initialize factorization model.")
             tau = (1 / noise.var(axis = 1)).mean()
             
-            ## 3. factor numbers
-            
+            ## 3. initial training
             self.start_e = 1
             if self.n_components is None:
                 if verbose:
@@ -231,7 +252,7 @@ class msBayesImpute():
                 self.option = option.split("_", 1)[1] if option is not None and "_" in option else option
                 losses = self.core(X, rho, zeta, tau, threshold, self.option, start_t = start_t, verbose = verbose)
     
-            ## 4. core of training
+            ## 4. final training
             if option is not None and "_" in option:
                 self.start_e = 1
                 if verbose:
@@ -248,7 +269,7 @@ class msBayesImpute():
             return losses
 
     def core(self, X, rho, zeta, tau, threshold, option = None, epochs = 30_000, start_t = 0, losses = [], verbose = True):  
-        """core code of running simple model and advanced model
+        """Method to implement inital training or final training
         
         Parameters
         ----------
@@ -289,9 +310,9 @@ class msBayesImpute():
             rho, zeta = torch.ones(D) * torch.tensor(rho), torch.ones(D) * torch.tensor(zeta)
             
         for epoch in range(self.start_e, epochs + 1):
-            ### refine model
+            #i. final training
             if option == "alternating_featureWise":
-                # step 1: fixed
+                ##step 1: optimaize matrix factorization parameters (fix dropout parameters)
                 if convergence_token_flexible < 3 and epoch <= 10_000:
                     if self.option == "featureWise": 
                         samples = self.get_params(X)
@@ -308,7 +329,7 @@ class msBayesImpute():
                     losses.append(loss / (D * N))
                     convergence_token_flexible = self.update_convergence(losses, convergence_token_flexible, threshold) if len(losses) > 1 else 1
                 
-                # step 2: dropout
+                ##step 2: optimaize dropout parameters (fix factorization parameters)
                 elif convergence_token_dropout < 3 and epoch < epoch_dropout:
                     if X_update is None:
                         epoch_dropout = epoch + 10_000
@@ -333,7 +354,7 @@ class msBayesImpute():
                     if len(losses2) > 1 and verbose:
                         self.print_progress(epoch, losses2, start_t, "LOSS2")
                 
-                # step 3: fixed
+                ##step 3: optimaize matrix factorization parameters (fix dropout parameters)
                 else: 
                     if X_update is not None:
                         epoch_fixed = epoch + 10_000
@@ -352,7 +373,7 @@ class msBayesImpute():
                     losses.append(loss / (D * N))
                     convergence_token = self.update_convergence(losses, convergence_token, threshold)
     
-            ### initialise model
+            #ii. initial training
             else: 
                 loss = self.svi.step(X, rho, zeta, tau, self.option)
                 losses.append(loss / (D * N))
@@ -368,6 +389,8 @@ class msBayesImpute():
         return losses
         
     def print_progress(self, epoch, losses, start_t, name = "LOSS"):
+        """Method to print the real-time messages of training progress"""
+        
         sec = time() - start_t
         min = sec // 60
         sec %= 60

@@ -1,10 +1,14 @@
+"""
+This script contains two functions: 1. generating complete data; 2. introducing missing points
+"""
+
 from scipy.stats import norm, truncnorm
 import numpy as np
 import pandas as pd
 
 def gen_data(n_features = 200, n_samples = 50, n_factors = 5, theta_z = 1, theta_w = 1, 
             tau = 0, tau_mode = "perProt", shape_noise = 1.5, scale_noise = 1.5, reference_df = False,
-            alpha_row = 0, sd_row = 1, alpha_col = 20, sd_col = 2):
+            alpha_row = 0, sd_row = 1, alpha_col = 20, sd_col = 2, seed = None):
     """generate data artificially by mimicing weight and factor matrix
 
     Parameters
@@ -32,17 +36,21 @@ def gen_data(n_features = 200, n_samples = 50, n_factors = 5, theta_z = 1, theta
         a reference dataframe is considered when creating noise
     alpha_row: float
         intercepts are added to row level using a normal distribution. alpha_row is the loc parameter of this distribution.
-    sd_row: 
+    sd_row: float
         intercepts are added to row level using a normal distribution. sd_row is the scale parameter of this distribution.
-    alpha_col: 
+    alpha_col: float
         intercepts are added to column level using a normal distribution. alpha_col is the loc parameter of this distribution.
-    sd_col: 
+    sd_col: float
         intercepts are added to column level using a normal distribution. sd_col is the loc parameter of this distribution.
+    seed: int
+        user can fix the imputed data through setting the seed; By default, the value is None
         
     Returns
     ----------
     a dictionary contains data, S_z, Z, S_w, W, feature_mean, sample_mean, tau
     """
+    if seed is not None:
+        np.random.seed(seed)
     
     #generate factor activation and factor value matrix
     S_z = np.random.binomial(1, theta_z, n_samples * n_factors).reshape(n_samples, n_factors) #factor activation matrix
@@ -100,7 +108,7 @@ def gen_data(n_features = 200, n_samples = 50, n_factors = 5, theta_z = 1, theta
             "tau": tau_vec}
 
 
-def gen_prob_miss(X, rho, zeta, model, rho_sd = 1, zeta_sd = 1, subSample = 0, filter_threshold = 0):
+def gen_prob_miss(X, rho, zeta, model, rho_sd = 1, zeta_sd = 1, subSample = 0, filter_threshold = 0, seed = None):
     """generate missing values artificially by a probabilistic dropout method
 
     Parameters
@@ -123,13 +131,17 @@ def gen_prob_miss(X, rho, zeta, model, rho_sd = 1, zeta_sd = 1, subSample = 0, f
         if value is > 0 and < 1, features will be subsetted randomly by this percentage. 
     filter_threshold: int
         the cutoff for removing proteins within missingness
-
+    seed: int
+        user can fix the imputed data through setting the seed; By default, the value is None
+        
     Returns
     ----------
     outputDic: dict
         a dictionary contains X_miss, X_complete, dropMat, rho_vec, zeta_vec
     """
-    
+    if seed is not None:
+        np.random.seed(seed)
+            
     outputDic = {}
     if subSample > 0 and subSample < 1:
         X = X.iloc[random.sample(range(X.shape[0]), int(X.shape[0] * subSample))]

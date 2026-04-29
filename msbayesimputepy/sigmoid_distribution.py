@@ -1,3 +1,7 @@
+"""
+This script to define a class of probabilistic dropout model
+"""
+
 import pyro.distributions as dist
 import torch
 
