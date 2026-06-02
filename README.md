@@ -31,7 +31,7 @@ msbayesimputepy/
 Install the Python package from the pre-built wheel in the `dist/` folder:
 
 ```bash
-pip install dist/msbayesimputepy-0.1.0-py3-none-any.whl
+pip install dist/msbayesimputepy-0.2.0-py3-none-any.whl
 ```
 
 ---
