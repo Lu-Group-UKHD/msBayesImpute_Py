@@ -63,7 +63,7 @@ class msBayesImpute():
             sigma20 = trim_mean((rho_ini - meanVal[missProb > 0]) ** 2, 0.2)
             zeta_ini = 1 / (sigma20 ** 0.5)
             
-            fun = lambda x: sum((missProb - DropoutNormalCDF(x[0], x[1]).prob(meanVal)) ** 2)
+            fun = lambda x: torch.sum((missProb - DropoutNormalCDF(x[0], x[1]).prob(meanVal)) ** 2)
             opt_res = minimize(fun, np.array([rho_ini, zeta_ini]), method = 'nelder-mead', bounds = ((1e-3, None), (1e-3, None)))
             
             return opt_res.x

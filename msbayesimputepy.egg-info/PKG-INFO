@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: msbayesimputepy
-Version: 0.2.0
+Version: 0.3.0
 Summary: msBayesImpute: a versatile framework for addressing missing values in biomedical mass-spectrometry proteomic data.
 Author: Jiaojiao He
 Author-email: Jiaojiao He <jiaojiao.he918@gmail.com>
@@ -9,7 +9,7 @@ Classifier: Operating System :: OS Independent
 Requires-Python: >=3.9
 Description-Content-Type: text/markdown
 Requires-Dist: pandas
-Requires-Dist: numpy==1.26.2
+Requires-Dist: numpy
 Requires-Dist: torch
 Requires-Dist: pyro-ppl>=1.9.0
 Requires-Dist: scikit-learn
@@ -42,6 +42,6 @@ You can download it there.
 
 ### Python package
 ```r
-pip install dist/msbayesimputepy-0.1.0-py3-none-any.whl
+pip install dist/msbayesimputepy-0.3.0-py3-none-any.whl
 ```
 

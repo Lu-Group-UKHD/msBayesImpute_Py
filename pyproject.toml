@@ -1,6 +1,6 @@
 [project]
 name = "msbayesimputepy"
-version = "0.2.0"
+version = "0.3.0"
 authors = [{ name = "Jiaojiao He", email = "jiaojiao.he918@gmail.com" }]
 description = "msBayesImpute: a versatile framework for addressing missing values in biomedical mass-spectrometry proteomic data."
 readme = "README.md"
@@ -11,7 +11,7 @@ classifiers = [
 ]
 dependencies = [
   "pandas",
-  "numpy==1.26.2",
+  "numpy",
   "torch",
   "pyro-ppl>=1.9.0",
   "scikit-learn",

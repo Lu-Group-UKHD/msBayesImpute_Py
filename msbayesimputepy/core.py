@@ -63,7 +63,7 @@ class msBayesImpute():
             sigma20 = trim_mean((rho_ini - meanVal[missProb > 0]) ** 2, 0.2)
             zeta_ini = 1 / (sigma20 ** 0.5)
             
-            fun = lambda x: sum((missProb - DropoutNormalCDF(x[0], x[1]).prob(meanVal)) ** 2)
+            fun = lambda x: torch.sum((missProb - DropoutNormalCDF(x[0], x[1]).prob(meanVal)) ** 2).item()
             opt_res = minimize(fun, np.array([rho_ini, zeta_ini]), method = 'nelder-mead', bounds = ((1e-3, None), (1e-3, None)))
             
             return opt_res.x
@@ -202,7 +202,7 @@ class msBayesImpute():
             print("\n1. Initialize dropout curve: ", "rho - %.2f, zeta - %.2f"%(rho, zeta))
 
         try:
-            # 2. Initial training to optimize factorization and dropout parameters 
+            # 2. Initial training to initially optimize factorization and dropout parameters 
             start_t = time()
             self.start_e = 1
             if self.n_components is None:
@@ -233,7 +233,7 @@ class msBayesImpute():
             if verbose:
                 print("\n1. Initialize dropout curve: ", "rho - %.2f, zeta - %.2f"%(rho, zeta))
         
-            ## 2. Perform inital pca
+            ## 2. pca
             noise, _, _ = self.initialize_pca(X_impute)
             if verbose:
                 print("2. Initialize factorization model.")
@@ -420,7 +420,7 @@ class msBayesImpute():
             pyro.primitives._PYRO_PARAM_STORE = \
             pyro.nn.module._PYRO_PARAM_STORE = \
             paramstore
-        # Replace static use of the imported param storage.
+        # Replace static use of the imported param store.
         pyro.primitives._param = \
             pyro.poutine.runtime.effectful(paramstore.get_param, type="param")
     
